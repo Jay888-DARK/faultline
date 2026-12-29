@@ -85,11 +85,16 @@ async def _insert_or_get_ledger_entry(
     return _row_to_entry(row)
 
 
-def _consume_fault_once(request: Request, run_id: str, fault: FaultType | None) -> FaultType | None:
+def _consume_fault_once(
+    request: Request,
+    run_id: str,
+    order_id: str,
+    fault: FaultType | None,
+) -> FaultType | None:
     if fault is None:
         return None
     fired_by_run: dict[str, set[str]] = request.app.state.fired_faults
-    fired = fired_by_run.setdefault(run_id, set())
+    fired = fired_by_run.setdefault(f"{run_id}:{order_id}", set())
     if fault in fired:
         return None
     fired.add(fault)
@@ -98,7 +103,7 @@ def _consume_fault_once(request: Request, run_id: str, fault: FaultType | None) 
 
 @router.post("/refund", response_model=LedgerEntry)
 async def create_refund(payload: RefundRequest, request: Request) -> LedgerEntry:
-    active_fault = _consume_fault_once(request, payload.run_id, payload.fault)
+    active_fault = _consume_fault_once(request, payload.run_id, payload.order_id, payload.fault)
 
     if active_fault == "fake_success":
         # Simulate a bank that returns 200 OK without persisting anything to the ledger.

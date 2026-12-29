@@ -34,7 +34,7 @@ def _start_server(extra_env: dict[str, str] | None = None):
         stderr=subprocess.PIPE,
         env=env,
     )
-    deadline = time.time() + 15.0
+    deadline = time.time() + 30.0
     while time.time() < deadline:
         try:
             if httpx.get(f"{base_url}/health", timeout=1.0).status_code == 200:
@@ -104,6 +104,28 @@ async def test_health_index_and_run_all_modes(run_cleanup):
             assert results["faultline"]["email_count"] == 1
             assert results["faultline"]["final_state"] == "CONFIRMED"
             assert results["faultline"]["reply"]["claims_refunded"] is True
+
+            # Verify fake_success in mode="all" fires independently for all 3 modes.
+            fake_resp = await client.post(
+                "/run",
+                json={"fault": "fake_success", "mode": "all", "sample_index": 0},
+            )
+            assert fake_resp.status_code == 200
+            fake_data = fake_resp.json()
+            fake_rid = fake_data["run_id"]
+            for mode in ("naive", "retry_key", "faultline"):
+                oid = scoped_order_id("ORD-1001", fake_rid, mode)
+                created_orders.append(oid)
+                created_keys.append(f"refund:{fake_rid}:{oid}")
+
+            fake_results = fake_data["results"]
+            assert fake_results["naive"]["ledger_row_count"] == 0
+            assert fake_results["naive"]["email_count"] == 1
+            assert fake_results["retry_key"]["ledger_row_count"] == 0
+            assert fake_results["retry_key"]["email_count"] == 1
+            assert fake_results["faultline"]["ledger_row_count"] == 1
+            assert fake_results["faultline"]["email_count"] == 1
+            assert fake_results["faultline"]["final_state"] == "CONFIRMED"
 
             # Verify SSE /run/stream emits started, progress, mode_result, and done.
             async with client.stream("GET", "/run/stream?fault=fake_success&mode=all&sample_index=0") as stream:
