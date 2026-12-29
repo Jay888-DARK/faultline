@@ -25,3 +25,18 @@ def get_gemini_api_key() -> str:
 def get_gemini_model() -> str:
     """Return GEMINI_MODEL from environment, defaulting to gemini-3.1-flash-lite."""
     return os.environ.get("GEMINI_MODEL") or "gemini-3.1-flash-lite"
+
+
+def get_internal_port() -> str:
+    """Return the internal HTTP port the FastAPI server listens on."""
+    return os.environ.get("PORT") or "8000"
+
+
+def get_rate_limit_per_min() -> int:
+    """Return per-IP requests-per-minute limit for POST /run."""
+    return int(os.environ.get("RATE_LIMIT_PER_MIN") or "10")
+
+
+def get_max_daily_llm_calls() -> int:
+    """Return daily UTC cap on real LLM invocations for POST /run."""
+    return int(os.environ.get("MAX_DAILY_LLM_CALLS") or "50")

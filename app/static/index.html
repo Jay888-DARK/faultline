@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FaultLine — Refund Safety Gate</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #111; }
+    h1 { margin-bottom: 0.25rem; }
+    .sub { color: #555; margin-top: 0; }
+    .controls { display: flex; gap: 0.75rem; align-items: center; margin: 1.5rem 0; flex-wrap: wrap; }
+    select, button { padding: 0.5rem 0.75rem; font-size: 1rem; }
+    button { background: #111; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { border: 1px solid #ddd; padding: 0.6rem; text-align: left; vertical-align: top; }
+    th { background: #f5f5f5; }
+    .err { color: #b00020; margin-top: 1rem; }
+    .meta { color: #555; font-size: 0.9rem; margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>FaultLine</h1>
+  <p class="sub">Verifies AI agent refund claims against the bank ledger.</p>
+
+  <div class="controls">
+    <label>
+      Fault:
+      <select id="fault">
+        <option value="">None</option>
+        <option value="lost_response" selected>lost_response (504 after write)</option>
+        <option value="fake_success">fake_success (200 without write)</option>
+      </select>
+    </label>
+    <label>
+      Mode:
+      <select id="mode">
+        <option value="all" selected>all</option>
+        <option value="naive">naive</option>
+        <option value="retry_key">retry_key</option>
+        <option value="faultline">faultline</option>
+      </select>
+    </label>
+    <button id="runBtn" onclick="runDemo()">Run</button>
+  </div>
+
+  <div id="status" class="meta"></div>
+  <div id="error" class="err"></div>
+  <table id="resultsTable" style="display:none;">
+    <thead>
+      <tr>
+        <th>Mode</th>
+        <th>Final State</th>
+        <th>Claims Refunded</th>
+        <th>Ledger Rows</th>
+        <th>Emails</th>
+        <th>Duration (ms)</th>
+        <th>Customer Reply</th>
+      </tr>
+    </thead>
+    <tbody id="resultsBody"></tbody>
+  </table>
+
+  <script>
+    async function runDemo() {
+      const btn = document.getElementById("runBtn");
+      const status = document.getElementById("status");
+      const err = document.getElementById("error");
+      const table = document.getElementById("resultsTable");
+      const body = document.getElementById("resultsBody");
+
+      btn.disabled = true;
+      err.textContent = "";
+      status.textContent = "Running...";
+      table.style.display = "none";
+      body.innerHTML = "";
+
+      const faultVal = document.getElementById("fault").value;
+      const modeVal = document.getElementById("mode").value;
+
+      try {
+        const res = await fetch("/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fault: faultVal || null,
+            mode: modeVal,
+            sample_index: 0
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "Request failed with " + res.status);
+        }
+
+        status.textContent = `Run ID: ${data.run_id} | Total: ${data.total_duration_ms} ms`;
+        for (const [mode, item] of Object.entries(data.results)) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td><strong>${mode}</strong></td>
+            <td>${item.final_state}</td>
+            <td>${item.reply.claims_refunded}</td>
+            <td>${item.ledger_row_count}</td>
+            <td>${item.email_count}</td>
+            <td>${item.duration_ms}</td>
+            <td>${item.reply.message}</td>
+          `;
+          body.appendChild(tr);
+        }
+        table.style.display = "";
+      } catch (e) {
+        status.textContent = "";
+        err.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
