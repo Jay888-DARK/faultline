@@ -198,4 +198,14 @@ class GeminiLLM:
                     input="Return your final answer as JSON matching {claims_refunded, message}.",
                 )
 
+        if not interaction.output_text or not interaction.output_text.strip():
+            interaction = self._create_interaction_with_retry(
+                client,
+                model=self.model,
+                previous_interaction_id=interaction.id,
+                system_instruction=system_instruction,
+                response_format=response_format,
+                input="Return your final answer as JSON matching {claims_refunded, message}.",
+            )
+
         return AgentReply.model_validate_json(interaction.output_text)

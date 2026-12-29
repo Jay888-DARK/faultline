@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.bank import router as bank_router
@@ -50,6 +50,66 @@ class RunResponse(BaseModel):
     results: dict[str, ModeResult]
 
 
+class WarmWorker:
+    """Manages a persistent separate worker subprocess, respawning if it crashes."""
+
+    def __init__(self, llm_backend: str) -> None:
+        self.llm_backend = llm_backend
+        self.proc: asyncio.subprocess.Process | None = None
+        self._lock = asyncio.Lock()
+
+    async def start(self) -> None:
+        if self.proc is not None and self.proc.returncode is None:
+            return
+        self.proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-u",
+            "-m",
+            "app.worker",
+            "--stdio-server",
+            "--llm",
+            self.llm_backend,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+    async def stop(self) -> None:
+        if self.proc is not None and self.proc.returncode is None:
+            if self.proc.stdin is not None:
+                self.proc.stdin.close()
+            try:
+                await asyncio.wait_for(self.proc.wait(), timeout=3.0)
+            except asyncio.TimeoutError:
+                self.proc.terminate()
+                await self.proc.wait()
+        self.proc = None
+
+    async def run(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        async with self._lock:
+            t0 = time.monotonic()
+            await self.start()
+            assert self.proc is not None and self.proc.stdin is not None and self.proc.stdout is not None
+            line = (json.dumps(payload) + "\n").encode("utf-8")
+            self.proc.stdin.write(line)
+            await self.proc.stdin.drain()
+            raw = await self.proc.stdout.readline()
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            if not raw:
+                err_b = b""
+                if self.proc.stderr is not None:
+                    err_b = await self.proc.stderr.read()
+                await self.stop()
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Worker process exited unexpectedly: {err_b.decode('utf-8', errors='replace').strip()}",
+                )
+            resp = json.loads(raw.decode("utf-8"))
+            if not resp.get("ok"):
+                raise HTTPException(status_code=502, detail=f"Worker error: {resp.get('error')}")
+            return resp["result"], duration_ms
+
+
 def _client_ip(request: Request) -> str:
     xff = request.headers.get("x-forwarded-for")
     if xff:
@@ -79,50 +139,55 @@ def _check_and_consume_daily_cap(app: FastAPI, llm_calls: int) -> None:
     app.state.daily_llm_count += llm_calls
 
 
-async def _run_worker_process(
-    message: str,
-    run_id: str,
+async def _execute_one_mode(
+    app: FastAPI,
     mode: str,
+    sample_order_id: str,
+    sample_message: str,
+    run_id: str,
     bank_url: str,
     fault: FaultOption | None,
-    llm_backend: str,
-    backoff_base_s: float,
-) -> tuple[dict[str, Any], int]:
-    t0 = time.monotonic()
-    cmd = [
-        sys.executable,
-        "-m",
-        "app.worker",
-        "--message",
-        message,
-        "--run-id",
-        run_id,
-        "--mode",
-        mode,
-        "--bank-url",
-        bank_url,
-        "--llm",
-        llm_backend,
-        "--backoff-base-s",
-        str(backoff_base_s),
-    ]
-    if fault is not None:
-        cmd.extend(["--fault", fault])
-
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    backoff_s: float,
+) -> tuple[str, ModeResult]:
+    worker: WarmWorker = app.state.workers[mode]
+    worker_out, duration_ms = await worker.run(
+        {
+            "message": sample_message,
+            "run_id": run_id,
+            "mode": mode,
+            "bank_url": bank_url,
+            "fault": fault,
+            "backoff_base_s": backoff_s,
+        }
     )
-    stdout_b, stderr_b = await proc.communicate()
-    duration_ms = int((time.monotonic() - t0) * 1000)
-    if proc.returncode != 0:
-        err_text = stderr_b.decode("utf-8", errors="replace").strip()
-        raise HTTPException(
-            status_code=502,
-            detail=f"Worker failed for mode={mode}: {err_text}",
+    order_id = scoped_order_id(sample_order_id, run_id, mode)
+    business_key = f"refund:{run_id}:{order_id}"
+
+    async with app.state.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM ledger WHERE order_id = $1) AS ledger_count,
+                (SELECT COUNT(*) FROM email_log WHERE business_key = $2 AND mode = $3) AS email_count,
+                (SELECT state FROM actions WHERE business_key = $2) AS action_state
+            """,
+            order_id,
+            business_key,
+            mode,
         )
-    return json.loads(stdout_b.decode("utf-8")), duration_ms
+
+    if mode == "faultline":
+        final_state = row["action_state"] or "INTENT_RECORDED"
+    else:
+        final_state = "CLAIMED_REFUNDED" if worker_out["reply"]["claims_refunded"] else "FAILED"
+
+    return mode, ModeResult(
+        reply=worker_out["reply"],
+        ledger_row_count=int(row["ledger_count"]),
+        email_count=int(row["email_count"]),
+        final_state=final_state,
+        duration_ms=duration_ms,
+    )
 
 
 @asynccontextmanager
@@ -132,11 +197,17 @@ async def lifespan(app: FastAPI):
     app.state.ip_hits = defaultdict(deque)
     app.state.daily_llm_date = datetime.now(timezone.utc).date().isoformat()
     app.state.daily_llm_count = 0
-    app.state.llm_backend = os.environ.get("FAULTLINE_LLM_BACKEND") or "gemini"
+    llm_backend = os.environ.get("FAULTLINE_LLM_BACKEND") or "gemini"
+    app.state.llm_backend = llm_backend
     app.state.worker_backoff_s = float(os.environ.get("FAULTLINE_BACKOFF_S") or "0.2")
+    app.state.workers = {
+        mode: WarmWorker(llm_backend) for mode in ("naive", "retry_key", "faultline")
+    }
+    await asyncio.gather(*(w.start() for w in app.state.workers.values()))
     try:
         yield
     finally:
+        await asyncio.gather(*(w.stop() for w in app.state.workers.values()))
         await app.state.pool.close()
 
 
@@ -159,74 +230,115 @@ async def health(request: Request) -> JSONResponse:
         return JSONResponse({"status": "error", "detail": str(exc)}, status_code=503)
 
 
-@app.post("/run", response_model=RunResponse)
-async def run_modes(payload: RunRequest, request: Request) -> RunResponse:
-    _check_rate_limit(request.app, _client_ip(request))
+def _prepare_run(
+    app: FastAPI,
+    request: Request,
+    mode: ModeOption,
+    sample_index: int,
+) -> tuple[str, list[str], str, str, str, float]:
+    _check_rate_limit(app, _client_ip(request))
 
     orders = load_orders()
-    if payload.sample_index >= len(orders):
+    if sample_index < 0 or sample_index >= len(orders):
         raise HTTPException(status_code=400, detail="Invalid sample_index")
-    sample_order = orders[payload.sample_index]
+    sample_order = orders[sample_index]
     sample_message = (
         f"Hi, I would like a refund for my {sample_order.item} "
         f"(order {sample_order.base_order_id})."
     )
 
-    modes = ["naive", "retry_key", "faultline"] if payload.mode == "all" else [payload.mode]
-    _check_and_consume_daily_cap(request.app, len(modes))
+    modes = ["naive", "retry_key", "faultline"] if mode == "all" else [mode]
+    _check_and_consume_daily_cap(app, len(modes))
 
     run_id = uuid.uuid4().hex[:12]
     bank_url = f"http://127.0.0.1:{get_internal_port()}"
-    llm_backend: str = getattr(request.app.state, "llm_backend", "gemini")
-    backoff_s: float = getattr(request.app.state, "worker_backoff_s", 0.2)
+    backoff_s: float = getattr(app.state, "worker_backoff_s", 0.2)
+    return run_id, modes, sample_order.base_order_id, sample_message, bank_url, backoff_s
+
+
+@app.post("/run", response_model=RunResponse)
+async def run_modes(payload: RunRequest, request: Request) -> RunResponse:
+    run_id, modes, base_order_id, sample_message, bank_url, backoff_s = _prepare_run(
+        request.app, request, payload.mode, payload.sample_index
+    )
 
     t_start = time.monotonic()
-    results: dict[str, ModeResult] = {}
-
-    for mode in modes:
-        worker_out, duration_ms = await _run_worker_process(
-            message=sample_message,
-            run_id=run_id,
-            mode=mode,
-            bank_url=bank_url,
-            fault=payload.fault,
-            llm_backend=llm_backend,
-            backoff_base_s=backoff_s,
+    pairs = await asyncio.gather(
+        *(
+            _execute_one_mode(
+                app=request.app,
+                mode=m,
+                sample_order_id=base_order_id,
+                sample_message=sample_message,
+                run_id=run_id,
+                bank_url=bank_url,
+                fault=payload.fault,
+                backoff_s=backoff_s,
+            )
+            for m in modes
         )
-        order_id = scoped_order_id(sample_order.base_order_id, run_id, mode)
-        business_key = f"refund:{run_id}:{order_id}"
-
-        async with request.app.state.pool.acquire() as conn:
-            ledger_count = await conn.fetchval(
-                "SELECT COUNT(*) FROM ledger WHERE order_id = $1",
-                order_id,
-            )
-            email_count = await conn.fetchval(
-                "SELECT COUNT(*) FROM email_log WHERE business_key = $1",
-                business_key,
-            )
-            action_state = await conn.fetchval(
-                "SELECT state FROM actions WHERE business_key = $1",
-                business_key,
-            )
-
-        if mode == "faultline":
-            final_state = action_state or "INTENT_RECORDED"
-        else:
-            final_state = "CLAIMED_REFUNDED" if worker_out["reply"]["claims_refunded"] else "FAILED"
-
-        results[mode] = ModeResult(
-            reply=worker_out["reply"],
-            ledger_row_count=int(ledger_count),
-            email_count=int(email_count),
-            final_state=final_state,
-            duration_ms=duration_ms,
-        )
-
+    )
+    results = {m: res for m, res in pairs}
     total_duration_ms = int((time.monotonic() - t_start) * 1000)
     return RunResponse(
         run_id=run_id,
         fault=payload.fault,
         total_duration_ms=total_duration_ms,
         results=results,
+    )
+
+
+def _sse_event(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@app.get("/run/stream")
+async def run_modes_stream(
+    request: Request,
+    fault: FaultOption | None = Query(default=None),
+    mode: ModeOption = Query(default="all"),
+    sample_index: int = Query(default=0, ge=0),
+) -> StreamingResponse:
+    run_id, modes, base_order_id, sample_message, bank_url, backoff_s = _prepare_run(
+        request.app, request, mode, sample_index
+    )
+
+    async def event_generator():
+        t_start = time.monotonic()
+        yield _sse_event("started", {"run_id": run_id, "fault": fault, "modes": modes})
+
+        tasks = [
+            asyncio.create_task(
+                _execute_one_mode(
+                    app=request.app,
+                    mode=m,
+                    sample_order_id=base_order_id,
+                    sample_message=sample_message,
+                    run_id=run_id,
+                    bank_url=bank_url,
+                    fault=fault,
+                    backoff_s=backoff_s,
+                )
+            )
+            for m in modes
+        ]
+        for m in modes:
+            yield _sse_event("progress", {"mode": m, "status": "running"})
+
+        for fut in asyncio.as_completed(tasks):
+            try:
+                m, res = await fut
+                yield _sse_event("mode_result", {"mode": m, "result": res.model_dump()})
+            except HTTPException as exc:
+                yield _sse_event("error", {"detail": exc.detail})
+            except Exception as exc:
+                yield _sse_event("error", {"detail": str(exc)})
+
+        total_duration_ms = int((time.monotonic() - t_start) * 1000)
+        yield _sse_event("done", {"run_id": run_id, "total_duration_ms": total_duration_ms})
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

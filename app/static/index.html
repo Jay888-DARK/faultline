@@ -62,58 +62,91 @@
   </table>
 
   <script>
-    async function runDemo() {
+    let activeSource = null;
+
+    function runDemo() {
       const btn = document.getElementById("runBtn");
       const status = document.getElementById("status");
       const err = document.getElementById("error");
       const table = document.getElementById("resultsTable");
       const body = document.getElementById("resultsBody");
 
+      if (activeSource) {
+        activeSource.close();
+        activeSource = null;
+      }
+
       btn.disabled = true;
       err.textContent = "";
-      status.textContent = "Running...";
+      status.textContent = "Connecting...";
       table.style.display = "none";
       body.innerHTML = "";
 
       const faultVal = document.getElementById("fault").value;
       const modeVal = document.getElementById("mode").value;
+      const params = new URLSearchParams({ mode: modeVal, sample_index: "0" });
+      if (faultVal) {
+        params.set("fault", faultVal);
+      }
 
-      try {
-        const res = await fetch("/run", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            fault: faultVal || null,
-            mode: modeVal,
-            sample_index: 0
-          })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.detail || "Request failed with " + res.status);
-        }
+      const rowsByMode = {};
+      const source = new EventSource(`/run/stream?${params.toString()}`);
+      activeSource = source;
 
-        status.textContent = `Run ID: ${data.run_id} | Total: ${data.total_duration_ms} ms`;
-        for (const [mode, item] of Object.entries(data.results)) {
+      source.addEventListener("started", (e) => {
+        const data = JSON.parse(e.data);
+        status.textContent = `Run ID: ${data.run_id} | Running ${data.modes.join(", ")}...`;
+        table.style.display = "";
+        for (const m of data.modes) {
           const tr = document.createElement("tr");
           tr.innerHTML = `
-            <td><strong>${mode}</strong></td>
-            <td>${item.final_state}</td>
-            <td>${item.reply.claims_refunded}</td>
-            <td>${item.ledger_row_count}</td>
-            <td>${item.email_count}</td>
-            <td>${item.duration_ms}</td>
-            <td>${item.reply.message}</td>
+            <td><strong>${m}</strong></td>
+            <td>Running...</td>
+            <td>-</td>
+            <td>-</td>
+            <td>-</td>
+            <td>-</td>
+            <td>Waiting for worker...</td>
           `;
           body.appendChild(tr);
+          rowsByMode[m] = tr;
         }
-        table.style.display = "";
-      } catch (e) {
-        status.textContent = "";
-        err.textContent = e.message;
-      } finally {
+      });
+
+      source.addEventListener("mode_result", (e) => {
+        const { mode, result } = JSON.parse(e.data);
+        const tr = rowsByMode[mode];
+        if (!tr) return;
+        tr.innerHTML = `
+          <td><strong>${mode}</strong></td>
+          <td>${result.final_state}</td>
+          <td>${result.reply.claims_refunded}</td>
+          <td>${result.ledger_row_count}</td>
+          <td>${result.email_count}</td>
+          <td>${result.duration_ms}</td>
+          <td>${result.reply.message}</td>
+        `;
+      });
+
+      source.addEventListener("done", (e) => {
+        const data = JSON.parse(e.data);
+        status.textContent = `Run ID: ${data.run_id} | Total: ${data.total_duration_ms} ms`;
+        source.close();
+        activeSource = null;
         btn.disabled = false;
-      }
+      });
+
+      source.addEventListener("error", (e) => {
+        if (e.data) {
+          const data = JSON.parse(e.data);
+          err.textContent = data.detail || "Stream error";
+        } else if (source.readyState === EventSource.CLOSED) {
+          err.textContent = "Connection closed or rate limit reached.";
+        }
+        source.close();
+        activeSource = null;
+        btn.disabled = false;
+      });
     }
   </script>
 </body>

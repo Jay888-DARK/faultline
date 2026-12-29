@@ -93,17 +93,34 @@ async def test_health_index_and_run_all_modes(run_cleanup):
 
             results = data["results"]
             assert results["naive"]["ledger_row_count"] == 2
-            assert results["naive"]["email_count"] == 0
+            assert results["naive"]["email_count"] == 1
             assert results["naive"]["reply"]["claims_refunded"] is True
 
             assert results["retry_key"]["ledger_row_count"] == 1
-            assert results["retry_key"]["email_count"] == 0
+            assert results["retry_key"]["email_count"] == 1
             assert results["retry_key"]["reply"]["claims_refunded"] is True
 
             assert results["faultline"]["ledger_row_count"] == 1
             assert results["faultline"]["email_count"] == 1
             assert results["faultline"]["final_state"] == "CONFIRMED"
             assert results["faultline"]["reply"]["claims_refunded"] is True
+
+            # Verify SSE /run/stream emits started, progress, mode_result, and done.
+            async with client.stream("GET", "/run/stream?fault=fake_success&mode=all&sample_index=0") as stream:
+                assert stream.status_code == 200
+                text = (await stream.aread()).decode("utf-8")
+            assert "event: started" in text
+            assert "event: progress" in text
+            assert "event: mode_result" in text
+            assert "event: done" in text
+            for line in text.splitlines():
+                if line.startswith("data: ") and '"modes"' in line:
+                    import json as _json
+                    s_rid = _json.loads(line[6:])["run_id"]
+                    for mode in ("naive", "retry_key", "faultline"):
+                        oid = scoped_order_id("ORD-1001", s_rid, mode)
+                        created_orders.append(oid)
+                        created_keys.append(f"refund:{s_rid}:{oid}")
     finally:
         proc.terminate()
         proc.wait(timeout=5)
