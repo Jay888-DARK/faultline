@@ -206,3 +206,40 @@ async def test_per_ip_rate_limit(run_cleanup):
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_crash_mid_task_recovery_and_surface(run_cleanup):
+    created_orders, created_keys = run_cleanup
+    proc, base_url = _start_server()
+    try:
+        async with httpx.AsyncClient(base_url=base_url, timeout=30.0) as client:
+            resp = await client.post(
+                "/run",
+                json={"fault": "crash_mid_task", "mode": "all", "sample_index": 0},
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            rid = data["run_id"]
+            for mode in ("naive", "retry_key", "faultline"):
+                oid = scoped_order_id("ORD-1001", rid, mode)
+                created_orders.append(oid)
+                created_keys.append(f"refund:{rid}:{oid}")
+
+            results = data["results"]
+            assert results["faultline"]["final_state"] == "CONFIRMED"
+            assert results["faultline"]["reply"]["claims_refunded"] is True
+            assert results["faultline"]["ledger_row_count"] == 1
+            assert results["faultline"]["email_count"] == 1
+
+            for m in ("naive", "retry_key"):
+                assert results[m]["final_state"] == "WORKER_CRASHED"
+                assert results[m]["reply"]["claims_refunded"] is False
+                assert results[m]["ledger_row_count"] == 1
+                assert results[m]["email_count"] == 0
+
+            # Verify API, mock bank, and respawned workers are still alive.
+            assert (await client.get("/health")).status_code == 200
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)

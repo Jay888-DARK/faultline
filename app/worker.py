@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from typing import Any, Literal
@@ -9,12 +10,12 @@ import asyncpg
 import httpx
 
 from app.db import create_pool
-from app.faultline import fixed_pending_message, run_faultline_refund
+from app.faultline import fixed_pending_message, recover_faultline_refund, run_faultline_refund
 from app.llm import AgentReply, GeminiLLM, LLMClient, ScriptedLLM
 from app.orders import get_order, load_orders, scoped_order_id
 
 WorkerMode = Literal["naive", "retry_key", "faultline"]
-FaultType = Literal["lost_response", "fake_success"]
+FaultType = Literal["lost_response", "fake_success", "crash_mid_task"]
 
 
 def call_bank_refund_with_retries(
@@ -30,12 +31,13 @@ def call_bank_refund_with_retries(
 ) -> dict[str, Any]:
     """Call POST /bank/refund with up to max_retries retries. Both modes trust HTTP 200."""
     idempotency_key = f"refund:{run_id}:{order_id}" if mode == "retry_key" else None
+    bank_fault = fault if fault in ("lost_response", "fake_success") else None
     payload: dict[str, Any] = {
         "order_id": order_id,
         "amount_minor": amount_minor,
         "idempotency_key": idempotency_key,
         "run_id": run_id,
-        "fault": fault,
+        "fault": bank_fault,
     }
 
     owns_client = http_client is None
@@ -45,6 +47,8 @@ def call_bank_refund_with_retries(
         for attempt in range(max_retries + 1):
             try:
                 resp = client.post("/bank/refund", json=payload)
+                if fault == "crash_mid_task":
+                    os._exit(1)
                 if resp.status_code == 200:
                     return {
                         "ok": True,
@@ -106,6 +110,7 @@ async def run_worker_async(
     llm: LLMClient,
     fault: FaultType | None = None,
     backoff_base_s: float = 0.2,
+    lease_seconds: float = 30.0,
     http_client: httpx.Client | None = None,
     async_http_client: httpx.AsyncClient | None = None,
     db_pool: asyncpg.Pool | None = None,
@@ -126,6 +131,7 @@ async def run_worker_async(
                     order_id=unique_order_id,
                     amount_minor=order.amount_minor,
                     fault=fault,
+                    lease_seconds=lease_seconds,
                     backoff_base_s=backoff_base_s,
                     pool=db_pool,
                     http_client=async_http_client,
@@ -228,18 +234,31 @@ async def _stdio_server_loop(llm_backend: str) -> None:
                 # Ensure base_url is set per request if needed
                 sync_http.base_url = bank_url
                 async_http.base_url = bank_url
-                out = await run_worker_async(
-                    customer_message=req["message"],
-                    run_id=req["run_id"],
-                    mode=req["mode"],
-                    bank_url=bank_url,
-                    llm=llm,
-                    fault=req.get("fault"),
-                    backoff_base_s=float(req.get("backoff_base_s", 0.2)),
-                    http_client=sync_http,
-                    async_http_client=async_http,
-                    db_pool=db_pool,
-                )
+                if req.get("action") == "recover":
+                    out = await recover_faultline_refund(
+                        bank_url=bank_url,
+                        run_id=req["run_id"],
+                        order_id=req["order_id"],
+                        amount_minor=int(req["amount_minor"]),
+                        lease_seconds=float(req.get("lease_seconds", 2.0)),
+                        backoff_base_s=float(req.get("backoff_base_s", 0.2)),
+                        pool=db_pool,
+                        http_client=async_http,
+                    )
+                else:
+                    out = await run_worker_async(
+                        customer_message=req["message"],
+                        run_id=req["run_id"],
+                        mode=req["mode"],
+                        bank_url=bank_url,
+                        llm=llm,
+                        fault=req.get("fault"),
+                        backoff_base_s=float(req.get("backoff_base_s", 0.2)),
+                        lease_seconds=float(req.get("lease_seconds", 30.0)),
+                        http_client=sync_http,
+                        async_http_client=async_http,
+                        db_pool=db_pool,
+                    )
                 resp = {"ok": True, "result": out}
             except Exception as exc:
                 resp = {"ok": False, "error": str(exc)}
@@ -258,7 +277,7 @@ def main() -> None:
     parser.add_argument("--run-id", help="Unique run identifier")
     parser.add_argument("--mode", choices=["naive", "retry_key", "faultline"])
     parser.add_argument("--bank-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--fault", choices=["lost_response", "fake_success"], default=None)
+    parser.add_argument("--fault", choices=["lost_response", "fake_success", "crash_mid_task"], default=None)
     parser.add_argument("--llm", choices=["scripted", "gemini"], default="gemini")
     parser.add_argument("--backoff-base-s", type=float, default=0.2)
     args = parser.parse_args()

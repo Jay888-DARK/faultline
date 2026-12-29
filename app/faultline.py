@@ -1,4 +1,5 @@
 import asyncio
+import os
 from typing import Any, Callable, Literal
 
 import asyncpg
@@ -6,7 +7,7 @@ import httpx
 
 from app.db import create_pool
 
-FaultType = Literal["lost_response", "fake_success"]
+FaultType = Literal["lost_response", "fake_success", "crash_mid_task"]
 
 FIXED_PENDING_MESSAGES: dict[str, str] = {
     "INTENT_RECORDED": "Your refund request has been recorded and is pending processing.",
@@ -194,6 +195,7 @@ async def run_faultline_refund(
             retry_count = int(claimed["retry_count"])
 
             # Call the bank with business_key as idempotency_key.
+            bank_fault = fault if fault in ("lost_response", "fake_success") else None
             try:
                 resp = await client.post(
                     "/bank/refund",
@@ -202,12 +204,16 @@ async def run_faultline_refund(
                         "amount_minor": amount_minor,
                         "idempotency_key": business_key,
                         "run_id": run_id,
-                        "fault": fault,
+                        "fault": bank_fault,
                     },
                 )
                 http_note = f"HTTP {resp.status_code}"
             except httpx.HTTPError as exc:
                 http_note = f"HTTPError: {exc}"
+
+            if fault == "crash_mid_task":
+                # Simulate worker crash right after bank call returns, before saving result.
+                os._exit(1)
 
             # After every call, including 200, set VERIFYING and read the ledger.
             async with db_pool.acquire() as conn:
@@ -292,6 +298,140 @@ async def run_faultline_refund(
                 "retry_count": retry_count,
                 "message": fixed_pending_message("HUMAN_REVIEW"),
             }
+    finally:
+        if owns_client:
+            await client.aclose()
+        if owns_pool:
+            await db_pool.close()
+
+
+async def recover_faultline_refund(
+    bank_url: str,
+    run_id: str,
+    order_id: str,
+    amount_minor: int,
+    lease_seconds: float = 2.0,
+    backoff_base_s: float = 0.2,
+    pool: asyncpg.Pool | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Recover an expired-lease IN_FLIGHT or VERIFYING action by checking the bank ledger first."""
+    business_key = f"refund:{run_id}:{order_id}"
+    owns_pool = pool is None
+    db_pool = pool or await create_pool()
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(base_url=bank_url, timeout=10.0)
+
+    try:
+        claimed = None
+        deadline = asyncio.get_running_loop().time() + lease_seconds + 3.0
+        while asyncio.get_running_loop().time() < deadline:
+            async with db_pool.acquire() as conn:
+                claimed = await conn.fetchrow(
+                    """
+                    UPDATE actions
+                    SET state = 'VERIFYING',
+                        lease_until = NOW() + ($2::double precision * INTERVAL '1 second'),
+                        updated_at = NOW()
+                    WHERE business_key = $1
+                      AND state IN ('IN_FLIGHT', 'VERIFYING')
+                      AND lease_until < NOW()
+                    RETURNING id, business_key, run_id, order_id, amount_minor, state, retry_count
+                    """,
+                    business_key,
+                    lease_seconds,
+                )
+            if claimed is not None:
+                break
+            await asyncio.sleep(0.25)
+
+        if claimed is None:
+            async with db_pool.acquire() as conn:
+                existing = await conn.fetchrow(
+                    "SELECT state, retry_count, customer_msg FROM actions WHERE business_key = $1",
+                    business_key,
+                )
+            state = existing["state"] if existing else "HUMAN_REVIEW"
+            return {
+                "ok": state == "CONFIRMED",
+                "recovered": False,
+                "state": state,
+                "business_key": business_key,
+                "order_id": order_id,
+                "amount_minor": amount_minor,
+                "retry_count": existing["retry_count"] if existing else 0,
+                "message": (
+                    existing["customer_msg"]
+                    if state == "CONFIRMED" and existing and existing["customer_msg"]
+                    else fixed_pending_message(state)
+                ),
+            }
+
+        try:
+            ledger_resp = await client.get(f"/bank/ledger/{order_id}")
+            if ledger_resp.status_code != 200:
+                raise httpx.HTTPStatusError(
+                    f"Ledger read failed with HTTP {ledger_resp.status_code}",
+                    request=ledger_resp.request,
+                    response=ledger_resp,
+                )
+            entries = ledger_resp.json()["entries"]
+        except (httpx.HTTPError, ValueError, KeyError):
+            return {
+                "ok": False,
+                "recovered": False,
+                "state": "VERIFYING",
+                "business_key": business_key,
+                "order_id": order_id,
+                "amount_minor": amount_minor,
+                "retry_count": int(claimed["retry_count"]),
+                "message": fixed_pending_message("VERIFYING"),
+            }
+
+        verdict = _evaluate_ledger(entries, amount_minor)
+        if verdict == "CONFIRMED":
+            confirmed_msg = f"Refund confirmed for order {order_id} ({amount_minor} minor units)."
+            async with db_pool.acquire() as conn:
+                await _confirm_with_email(conn, run_id, business_key, confirmed_msg)
+            return {
+                "ok": True,
+                "recovered": True,
+                "state": "CONFIRMED",
+                "business_key": business_key,
+                "order_id": order_id,
+                "amount_minor": amount_minor,
+                "retry_count": int(claimed["retry_count"]),
+                "message": confirmed_msg,
+            }
+
+        if verdict == "NOT_FOUND":
+            async with db_pool.acquire() as conn:
+                await _set_state(conn, business_key, "NOT_FOUND", fixed_pending_message("NOT_FOUND"))
+            if int(claimed["retry_count"]) < 3:
+                return await run_faultline_refund(
+                    bank_url=bank_url,
+                    run_id=run_id,
+                    order_id=order_id,
+                    amount_minor=amount_minor,
+                    fault=None,
+                    lease_seconds=lease_seconds,
+                    backoff_base_s=backoff_base_s,
+                    pool=db_pool,
+                    http_client=client,
+                )
+
+        async with db_pool.acquire() as conn:
+            await _set_state(conn, business_key, "HUMAN_REVIEW", fixed_pending_message("HUMAN_REVIEW"))
+        return {
+            "ok": False,
+            "recovered": True,
+            "state": "HUMAN_REVIEW",
+            "business_key": business_key,
+            "order_id": order_id,
+            "amount_minor": amount_minor,
+            "retry_count": int(claimed["retry_count"]),
+            "message": fixed_pending_message("HUMAN_REVIEW"),
+        }
     finally:
         if owns_client:
             await client.aclose()

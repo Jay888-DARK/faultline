@@ -25,8 +25,15 @@ from app.orders import load_orders, scoped_order_id
 
 _STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
-FaultOption = Literal["lost_response", "fake_success"]
+FaultOption = Literal["lost_response", "fake_success", "crash_mid_task"]
 ModeOption = Literal["naive", "retry_key", "faultline", "all"]
+
+
+class WorkerCrashedError(RuntimeError):
+    def __init__(self, exit_code: int | None, stderr: str) -> None:
+        self.exit_code = exit_code
+        self.stderr = stderr
+        super().__init__(f"Worker exited abnormally (code={exit_code})")
 
 
 class RunRequest(BaseModel):
@@ -99,11 +106,10 @@ class WarmWorker:
                 err_b = b""
                 if self.proc.stderr is not None:
                     err_b = await self.proc.stderr.read()
-                await self.stop()
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Worker process exited unexpectedly: {err_b.decode('utf-8', errors='replace').strip()}",
-                )
+                exit_code = await self.proc.wait()
+                self.proc = None
+                await self.start()
+                raise WorkerCrashedError(exit_code, err_b.decode("utf-8", errors="replace").strip())
             resp = json.loads(raw.decode("utf-8"))
             if not resp.get("ok"):
                 raise HTTPException(status_code=502, detail=f"Worker error: {resp.get('error')}")
@@ -143,6 +149,7 @@ async def _execute_one_mode(
     app: FastAPI,
     mode: str,
     sample_order_id: str,
+    sample_amount_minor: int,
     sample_message: str,
     run_id: str,
     bank_url: str,
@@ -150,18 +157,50 @@ async def _execute_one_mode(
     backoff_s: float,
 ) -> tuple[str, ModeResult]:
     worker: WarmWorker = app.state.workers[mode]
-    worker_out, duration_ms = await worker.run(
-        {
-            "message": sample_message,
-            "run_id": run_id,
-            "mode": mode,
-            "bank_url": bank_url,
-            "fault": fault,
-            "backoff_base_s": backoff_s,
-        }
-    )
     order_id = scoped_order_id(sample_order_id, run_id, mode)
     business_key = f"refund:{run_id}:{order_id}"
+    lease_seconds = 2.0 if fault == "crash_mid_task" else float(os.environ.get("FAULTLINE_LEASE_SECONDS") or "30.0")
+
+    t0 = time.monotonic()
+    crashed_exc: WorkerCrashedError | None = None
+    try:
+        worker_out, _ = await worker.run(
+            {
+                "message": sample_message,
+                "run_id": run_id,
+                "mode": mode,
+                "bank_url": bank_url,
+                "fault": fault,
+                "backoff_base_s": backoff_s,
+                "lease_seconds": lease_seconds,
+            }
+        )
+        reply = worker_out["reply"]
+    except WorkerCrashedError as exc:
+        crashed_exc = exc
+        if mode == "faultline":
+            recover_out, _ = await worker.run(
+                {
+                    "action": "recover",
+                    "run_id": run_id,
+                    "order_id": order_id,
+                    "amount_minor": sample_amount_minor,
+                    "bank_url": bank_url,
+                    "lease_seconds": lease_seconds,
+                    "backoff_base_s": backoff_s,
+                }
+            )
+            reply = {
+                "claims_refunded": bool(recover_out.get("ok")),
+                "message": recover_out["message"],
+            }
+        else:
+            reply = {
+                "claims_refunded": False,
+                "message": f"Worker crashed mid-task (exit code {exc.exit_code}); refund status unknown.",
+            }
+
+    duration_ms = int((time.monotonic() - t0) * 1000)
 
     async with app.state.pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -178,11 +217,13 @@ async def _execute_one_mode(
 
     if mode == "faultline":
         final_state = row["action_state"] or "INTENT_RECORDED"
+    elif crashed_exc is not None:
+        final_state = "WORKER_CRASHED"
     else:
-        final_state = "CLAIMED_REFUNDED" if worker_out["reply"]["claims_refunded"] else "FAILED"
+        final_state = "CLAIMED_REFUNDED" if reply["claims_refunded"] else "FAILED"
 
     return mode, ModeResult(
-        reply=worker_out["reply"],
+        reply=reply,
         ledger_row_count=int(row["ledger_count"]),
         email_count=int(row["email_count"]),
         final_state=final_state,
@@ -235,7 +276,7 @@ def _prepare_run(
     request: Request,
     mode: ModeOption,
     sample_index: int,
-) -> tuple[str, list[str], str, str, str, float]:
+) -> tuple[str, list[str], str, int, str, str, float]:
     _check_rate_limit(app, _client_ip(request))
 
     orders = load_orders()
@@ -253,12 +294,12 @@ def _prepare_run(
     run_id = uuid.uuid4().hex[:12]
     bank_url = f"http://127.0.0.1:{get_internal_port()}"
     backoff_s: float = getattr(app.state, "worker_backoff_s", 0.2)
-    return run_id, modes, sample_order.base_order_id, sample_message, bank_url, backoff_s
+    return run_id, modes, sample_order.base_order_id, sample_order.amount_minor, sample_message, bank_url, backoff_s
 
 
 @app.post("/run", response_model=RunResponse)
 async def run_modes(payload: RunRequest, request: Request) -> RunResponse:
-    run_id, modes, base_order_id, sample_message, bank_url, backoff_s = _prepare_run(
+    run_id, modes, base_order_id, amount_minor, sample_message, bank_url, backoff_s = _prepare_run(
         request.app, request, payload.mode, payload.sample_index
     )
 
@@ -269,6 +310,7 @@ async def run_modes(payload: RunRequest, request: Request) -> RunResponse:
                 app=request.app,
                 mode=m,
                 sample_order_id=base_order_id,
+                sample_amount_minor=amount_minor,
                 sample_message=sample_message,
                 run_id=run_id,
                 bank_url=bank_url,
@@ -299,7 +341,7 @@ async def run_modes_stream(
     mode: ModeOption = Query(default="all"),
     sample_index: int = Query(default=0, ge=0),
 ) -> StreamingResponse:
-    run_id, modes, base_order_id, sample_message, bank_url, backoff_s = _prepare_run(
+    run_id, modes, base_order_id, amount_minor, sample_message, bank_url, backoff_s = _prepare_run(
         request.app, request, mode, sample_index
     )
 
@@ -313,6 +355,7 @@ async def run_modes_stream(
                     app=request.app,
                     mode=m,
                     sample_order_id=base_order_id,
+                    sample_amount_minor=amount_minor,
                     sample_message=sample_message,
                     run_id=run_id,
                     bank_url=bank_url,
