@@ -4,6 +4,12 @@ from pathlib import Path
 
 _ORDERS_PATH = Path(__file__).resolve().parent.parent / "data" / "orders.json"
 
+_CURRENCY_SYMBOLS = {
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+}
+
 
 @dataclass(frozen=True)
 class OrderRecord:
@@ -11,6 +17,17 @@ class OrderRecord:
     customer_name: str
     item: str
     amount_minor: int
+    currency: str
+
+
+def format_money(amount_minor: int, currency: str) -> str:
+    """Format integer minor units using the order's currency (never floats for math)."""
+    major, minor = divmod(abs(amount_minor), 100)
+    sign = "-" if amount_minor < 0 else ""
+    symbol = _CURRENCY_SYMBOLS.get(currency.upper())
+    if symbol:
+        return f"{sign}{symbol}{major}.{minor:02d}"
+    return f"{sign}{currency.upper()} {major}.{minor:02d}"
 
 
 def load_orders(path: Path | None = None) -> list[OrderRecord]:
@@ -22,6 +39,7 @@ def load_orders(path: Path | None = None) -> list[OrderRecord]:
             customer_name=item["customer_name"],
             item=item["item"],
             amount_minor=int(item["amount_minor"]),
+            currency=item["currency"],
         )
         for item in raw
     ]

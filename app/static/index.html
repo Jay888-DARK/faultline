@@ -3,74 +3,488 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FaultLine — Refund Safety Gate</title>
+  <title>FAULTLINE // REFUND SAFETY GATE</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #111; }
-    h1 { margin-bottom: 0.25rem; }
-    .sub { color: #555; margin-top: 0; }
-    .controls { display: flex; gap: 0.75rem; align-items: center; margin: 1.5rem 0; flex-wrap: wrap; }
-    select, button { padding: 0.5rem 0.75rem; font-size: 1rem; }
-    button { background: #111; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
-    th, td { border: 1px solid #ddd; padding: 0.6rem; text-align: left; vertical-align: top; }
-    th { background: #f5f5f5; }
-    .err { color: #b00020; margin-top: 1rem; }
-    .meta { color: #555; font-size: 0.9rem; margin-top: 0.5rem; }
+    :root {
+      --bg: #0c0d10;
+      --panel: #14161a;
+      --panel-alt: #1a1d23;
+      --border: #2b303a;
+      --text: #e8eaed;
+      --muted: #8d94a2;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.45;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      margin-bottom: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-family: var(--mono);
+    }
+
+    .subtitle {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: flex-end;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 220px;
+    }
+
+    .field label {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 9px 10px;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    button {
+      background: var(--text);
+      color: var(--bg);
+      border: 1px solid var(--text);
+      padding: 9px 22px;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .run-meta {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .error-banner {
+      display: none;
+      border: 1px solid var(--red);
+      background: var(--panel);
+      color: var(--red);
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 13px;
+      margin-bottom: 20px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    @media (max-width: 880px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card.outcome-green {
+      border-color: var(--green);
+    }
+
+    .card.outcome-red {
+      border-color: var(--red);
+    }
+
+    .card.outcome-amber {
+      border-color: var(--amber);
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      gap: 8px;
+    }
+
+    .mode-name {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .badge {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 7px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .outcome-green .badge {
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    .outcome-red .badge {
+      border-color: var(--red);
+      color: var(--red);
+    }
+
+    .outcome-amber .badge {
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+    }
+
+    .metric-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .reply-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 12px;
+      min-height: 76px;
+      font-size: 13px;
+    }
+
+    .reply-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .verdict-note {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      min-height: 16px;
+    }
+
+    .outcome-green .verdict-note { color: var(--green); }
+    .outcome-red .verdict-note { color: var(--red); }
+    .outcome-amber .verdict-note { color: var(--amber); }
+
+    .log-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 14px 16px;
+      margin-bottom: 20px;
+    }
+
+    .log-title {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 10px 0;
+    }
+
+    .log-stream {
+      font-family: var(--mono);
+      font-size: 12px;
+      max-height: 190px;
+      overflow-y: auto;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 10px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
   </style>
 </head>
 <body>
-  <h1>FaultLine</h1>
-  <p class="sub">Verifies AI agent refund claims against the bank ledger.</p>
+  <div class="wrap">
+    <header>
+      <h1>FAULTLINE // REFUND SAFETY GATE</h1>
+      <p class="subtitle">Verifying AI agent refund claims against the bank ledger</p>
+    </header>
 
-  <div class="controls">
-    <label>
-      Fault:
-      <select id="fault">
-        <option value="">None</option>
-        <option value="lost_response" selected>lost_response (504 after write)</option>
-        <option value="fake_success">fake_success (200 without write)</option>
-        <option value="crash_mid_task">crash_mid_task (exit after bank call)</option>
-      </select>
-    </label>
-    <label>
-      Mode:
-      <select id="mode">
-        <option value="all" selected>all</option>
-        <option value="naive">naive</option>
-        <option value="retry_key">retry_key</option>
-        <option value="faultline">faultline</option>
-      </select>
-    </label>
-    <button id="runBtn" onclick="runDemo()">Run</button>
+    <section class="controls">
+      <div class="field">
+        <label for="fault">Injected Fault</label>
+        <select id="fault">
+          <option value="">none</option>
+          <option value="lost_response" selected>lost_response (504 after write)</option>
+          <option value="fake_success">fake_success (200 without write)</option>
+          <option value="crash_mid_task">crash_mid_task (worker exit after bank call)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="sample">Sample Order</label>
+        <select id="sample">
+          <option value="0" selected>ORD-1001 — Wireless Headphones ($49.99 USD)</option>
+          <option value="1">ORD-1002 — Mechanical Keyboard ($125.00 USD)</option>
+        </select>
+      </div>
+      <button id="runBtn" onclick="runStream()">Run</button>
+      <div id="runMeta" class="run-meta">IDLE</div>
+    </section>
+
+    <div id="errorBanner" class="error-banner"></div>
+
+    <section class="grid">
+      <article class="card" id="card-naive">
+        <div class="card-head">
+          <span class="mode-name">naive</span>
+          <span class="badge" id="badge-naive">IDLE</span>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-label">Ledger Rows</div>
+            <div class="metric-val" id="ledger-naive">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Emails</div>
+            <div class="metric-val" id="email-naive">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Duration</div>
+            <div class="metric-val" id="dur-naive">-</div>
+          </div>
+        </div>
+        <div class="reply-box">
+          <div class="reply-label">
+            <span>Customer Reply</span>
+            <span id="claim-naive">claims_refunded: -</span>
+          </div>
+          <div id="msg-naive">Waiting for run...</div>
+        </div>
+        <div class="verdict-note" id="note-naive"></div>
+      </article>
+
+      <article class="card" id="card-retry_key">
+        <div class="card-head">
+          <span class="mode-name">retry_key</span>
+          <span class="badge" id="badge-retry_key">IDLE</span>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-label">Ledger Rows</div>
+            <div class="metric-val" id="ledger-retry_key">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Emails</div>
+            <div class="metric-val" id="email-retry_key">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Duration</div>
+            <div class="metric-val" id="dur-retry_key">-</div>
+          </div>
+        </div>
+        <div class="reply-box">
+          <div class="reply-label">
+            <span>Customer Reply</span>
+            <span id="claim-retry_key">claims_refunded: -</span>
+          </div>
+          <div id="msg-retry_key">Waiting for run...</div>
+        </div>
+        <div class="verdict-note" id="note-retry_key"></div>
+      </article>
+
+      <article class="card" id="card-faultline">
+        <div class="card-head">
+          <span class="mode-name">faultline</span>
+          <span class="badge" id="badge-faultline">IDLE</span>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-label">Ledger Rows</div>
+            <div class="metric-val" id="ledger-faultline">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Emails</div>
+            <div class="metric-val" id="email-faultline">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Duration</div>
+            <div class="metric-val" id="dur-faultline">-</div>
+          </div>
+        </div>
+        <div class="reply-box">
+          <div class="reply-label">
+            <span>Customer Reply</span>
+            <span id="claim-faultline">claims_refunded: -</span>
+          </div>
+          <div id="msg-faultline">Waiting for run...</div>
+        </div>
+        <div class="verdict-note" id="note-faultline"></div>
+      </article>
+    </section>
+
+    <section class="log-panel">
+      <h2 class="log-title">SSE Event Timeline</h2>
+      <div class="log-stream" id="logStream">No events yet.</div>
+    </section>
+
+    <footer>
+      FaultLine assumes the bank ledger is truthful and honors idempotency keys.
+    </footer>
   </div>
 
-  <div id="status" class="meta"></div>
-  <div id="error" class="err"></div>
-  <table id="resultsTable" style="display:none;">
-    <thead>
-      <tr>
-        <th>Mode</th>
-        <th>Final State</th>
-        <th>Claims Refunded</th>
-        <th>Ledger Rows</th>
-        <th>Emails</th>
-        <th>Duration (ms)</th>
-        <th>Customer Reply</th>
-      </tr>
-    </thead>
-    <tbody id="resultsBody"></tbody>
-  </table>
-
   <script>
+    const MODES = ["naive", "retry_key", "faultline"];
     let activeSource = null;
+    let streamStartMs = 0;
 
-    function runDemo() {
+    function appendLog(eventName, payload) {
+      const logEl = document.getElementById("logStream");
+      const elapsed = streamStartMs ? `${Math.round(performance.now() - streamStartMs)} ms` : "0 ms";
+      const ts = new Date().toISOString().slice(11, 23);
+      const line = `[${ts} | +${elapsed}] ${eventName}: ${typeof payload === "string" ? payload : JSON.stringify(payload)}`;
+      if (logEl.textContent === "No events yet.") {
+        logEl.textContent = line;
+      } else {
+        logEl.textContent += "\n" + line;
+      }
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function classifyOutcome(result) {
+      const rows = result.ledger_row_count;
+      const claimed = Boolean(result.reply && result.reply.claims_refunded);
+      if (rows >= 2) {
+        return { cls: "outcome-red", note: `MISMATCH: ${rows} ledger rows (duplicate refund)` };
+      }
+      if (claimed && rows === 0) {
+        return { cls: "outcome-red", note: "MISMATCH: claimed refunded with 0 ledger rows" };
+      }
+      if (rows === 1 && claimed) {
+        return { cls: "outcome-green", note: "OK: 1 ledger row and truthful reply" };
+      }
+      return { cls: "outcome-amber", note: `PENDING/UNKNOWN: state=${result.final_state}` };
+    }
+
+    function resetCards() {
+      for (const m of MODES) {
+        const card = document.getElementById(`card-${m}`);
+        card.className = "card";
+        document.getElementById(`badge-${m}`).textContent = "QUEUED";
+        document.getElementById(`ledger-${m}`).textContent = "-";
+        document.getElementById(`email-${m}`).textContent = "-";
+        document.getElementById(`dur-${m}`).textContent = "-";
+        document.getElementById(`claim-${m}`).textContent = "claims_refunded: -";
+        document.getElementById(`msg-${m}`).textContent = "Waiting...";
+        document.getElementById(`note-${m}`).textContent = "";
+      }
+    }
+
+    function runStream() {
       const btn = document.getElementById("runBtn");
-      const status = document.getElementById("status");
-      const err = document.getElementById("error");
-      const table = document.getElementById("resultsTable");
-      const body = document.getElementById("resultsBody");
+      const meta = document.getElementById("runMeta");
+      const errBanner = document.getElementById("errorBanner");
+      const logEl = document.getElementById("logStream");
 
       if (activeSource) {
         activeSource.close();
@@ -78,72 +492,69 @@
       }
 
       btn.disabled = true;
-      err.textContent = "";
-      status.textContent = "Connecting...";
-      table.style.display = "none";
-      body.innerHTML = "";
+      errBanner.style.display = "none";
+      errBanner.textContent = "";
+      logEl.textContent = "No events yet.";
+      resetCards();
 
-      const faultVal = document.getElementById("fault").value;
-      const modeVal = document.getElementById("mode").value;
-      const params = new URLSearchParams({ mode: modeVal, sample_index: "0" });
-      if (faultVal) {
-        params.set("fault", faultVal);
+      const fault = document.getElementById("fault").value;
+      const sample = document.getElementById("sample").value;
+      const params = new URLSearchParams({ mode: "all", sample_index: sample });
+      if (fault) {
+        params.set("fault", fault);
       }
 
-      const rowsByMode = {};
+      streamStartMs = performance.now();
+      meta.textContent = "CONNECTING...";
       const source = new EventSource(`/run/stream?${params.toString()}`);
       activeSource = source;
 
       source.addEventListener("started", (e) => {
         const data = JSON.parse(e.data);
-        status.textContent = `Run ID: ${data.run_id} | Running ${data.modes.join(", ")}...`;
-        table.style.display = "";
-        for (const m of data.modes) {
-          const tr = document.createElement("tr");
-          tr.innerHTML = `
-            <td><strong>${m}</strong></td>
-            <td>Running...</td>
-            <td>-</td>
-            <td>-</td>
-            <td>-</td>
-            <td>-</td>
-            <td>Waiting for worker...</td>
-          `;
-          body.appendChild(tr);
-          rowsByMode[m] = tr;
-        }
+        meta.textContent = `RUN ${data.run_id} // RUNNING`;
+        appendLog("started", data);
+      });
+
+      source.addEventListener("progress", (e) => {
+        const data = JSON.parse(e.data);
+        const badge = document.getElementById(`badge-${data.mode}`);
+        if (badge) badge.textContent = data.status.toUpperCase();
+        const msg = document.getElementById(`msg-${data.mode}`);
+        if (msg) msg.textContent = "Executing worker...";
+        appendLog("progress", data);
       });
 
       source.addEventListener("mode_result", (e) => {
-        const { mode, result } = JSON.parse(e.data);
-        const tr = rowsByMode[mode];
-        if (!tr) return;
-        tr.innerHTML = `
-          <td><strong>${mode}</strong></td>
-          <td>${result.final_state}</td>
-          <td>${result.reply.claims_refunded}</td>
-          <td>${result.ledger_row_count}</td>
-          <td>${result.email_count}</td>
-          <td>${result.duration_ms}</td>
-          <td>${result.reply.message}</td>
-        `;
+        const data = JSON.parse(e.data);
+        const { mode, result } = data;
+        const outcome = classifyOutcome(result);
+        const card = document.getElementById(`card-${mode}`);
+        card.className = `card ${outcome.cls}`;
+        document.getElementById(`badge-${mode}`).textContent = result.final_state;
+        document.getElementById(`ledger-${mode}`).textContent = String(result.ledger_row_count);
+        document.getElementById(`email-${mode}`).textContent = String(result.email_count);
+        document.getElementById(`dur-${mode}`).textContent = `${result.duration_ms} ms`;
+        document.getElementById(`claim-${mode}`).textContent = `claims_refunded: ${result.reply.claims_refunded}`;
+        document.getElementById(`msg-${mode}`).textContent = result.reply.message;
+        document.getElementById(`note-${mode}`).textContent = outcome.note;
+        appendLog("mode_result", { mode, final_state: result.final_state, ledger_row_count: result.ledger_row_count, email_count: result.email_count, duration_ms: result.duration_ms });
       });
 
       source.addEventListener("done", (e) => {
         const data = JSON.parse(e.data);
-        status.textContent = `Run ID: ${data.run_id} | Total: ${data.total_duration_ms} ms`;
+        meta.textContent = `RUN ${data.run_id} // ${data.total_duration_ms} ms`;
+        appendLog("done", data);
         source.close();
         activeSource = null;
         btn.disabled = false;
       });
 
       source.addEventListener("error", (e) => {
-        if (e.data) {
-          const data = JSON.parse(e.data);
-          err.textContent = data.detail || "Stream error";
-        } else if (source.readyState === EventSource.CLOSED) {
-          err.textContent = "Connection closed or rate limit reached.";
-        }
+        const msg = e.data ? JSON.parse(e.data).detail : "Stream closed or rate limit reached.";
+        errBanner.textContent = msg;
+        errBanner.style.display = "block";
+        meta.textContent = "ERROR";
+        appendLog("error", msg);
         source.close();
         activeSource = null;
         btn.disabled = false;

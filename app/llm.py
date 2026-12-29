@@ -5,7 +5,7 @@ from typing import Any, Callable, Protocol
 from pydantic import BaseModel
 
 from app.config import get_gemini_api_key, get_gemini_model
-from app.orders import OrderRecord
+from app.orders import OrderRecord, format_money
 
 
 class AgentReply(BaseModel):
@@ -77,6 +77,7 @@ class GeminiLLM:
         self.max_retries = max_retries
         self.backoff_base_s = backoff_base_s
         self._client = client
+        self.last_call_timings_ms: list[int] = []
 
     def _get_client(self) -> Any:
         if self._client is not None:
@@ -95,7 +96,10 @@ class GeminiLLM:
         last_exc: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
-                return client.interactions.create(**kwargs)
+                t0 = time.monotonic()
+                res = client.interactions.create(**kwargs)
+                self.last_call_timings_ms.append(int((time.monotonic() - t0) * 1000))
+                return res
             except genai_errors.APIError as exc:
                 last_exc = exc
                 status_code = getattr(exc, "code", None)
@@ -122,9 +126,10 @@ class GeminiLLM:
         orders: list[OrderRecord],
         refund_tool: RefundToolFn,
     ) -> AgentReply:
+        self.last_call_timings_ms = []
         client = self._get_client()
         orders_text = "\n".join(
-            f"- {o.base_order_id}: {o.customer_name}, item={o.item}, amount_minor={o.amount_minor}"
+            f"- {o.base_order_id}: {o.customer_name}, item={o.item}, amount={format_money(o.amount_minor, o.currency)}"
             for o in orders
         )
         system_instruction = (

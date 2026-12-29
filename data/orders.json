@@ -3,12 +3,14 @@
     "base_order_id": "ORD-1001",
     "customer_name": "Alice",
     "item": "Wireless Headphones",
-    "amount_minor": 4999
+    "amount_minor": 4999,
+    "currency": "USD"
   },
   {
     "base_order_id": "ORD-1002",
     "customer_name": "Bob",
     "item": "Mechanical Keyboard",
-    "amount_minor": 12500
+    "amount_minor": 12500,
+    "currency": "USD"
   }
 ]

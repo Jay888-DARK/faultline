@@ -231,12 +231,21 @@ async def test_crash_mid_task_recovery_and_surface(run_cleanup):
             assert results["faultline"]["reply"]["claims_refunded"] is True
             assert results["faultline"]["ledger_row_count"] == 1
             assert results["faultline"]["email_count"] == 1
+            assert "ORD-1001" in results["faultline"]["reply"]["message"]
+            assert "$49.99" in results["faultline"]["reply"]["message"]
+            assert rid not in results["faultline"]["reply"]["message"]
 
-            for m in ("naive", "retry_key"):
-                assert results[m]["final_state"] == "WORKER_CRASHED"
-                assert results[m]["reply"]["claims_refunded"] is False
-                assert results[m]["ledger_row_count"] == 1
-                assert results[m]["email_count"] == 0
+            # Normal job queue reruns crashed naive and retry_key workers without repeating the fault:
+            # naive writes a 2nd ledger row; retry_key returns the existing 1st row.
+            assert results["naive"]["final_state"] == "CLAIMED_REFUNDED"
+            assert results["naive"]["reply"]["claims_refunded"] is True
+            assert results["naive"]["ledger_row_count"] == 2
+            assert results["naive"]["email_count"] == 1
+
+            assert results["retry_key"]["final_state"] == "CLAIMED_REFUNDED"
+            assert results["retry_key"]["reply"]["claims_refunded"] is True
+            assert results["retry_key"]["ledger_row_count"] == 1
+            assert results["retry_key"]["email_count"] == 1
 
             # Verify API, mock bank, and respawned workers are still alive.
             assert (await client.get("/health")).status_code == 200

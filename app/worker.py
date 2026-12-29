@@ -118,9 +118,12 @@ async def run_worker_async(
     """Run the refund agent worker for one customer message, run_id, and mode."""
     orders = load_orders()
     tool_calls: list[dict[str, Any]] = []
+    tool_duration_ms = 0
     loop = asyncio.get_running_loop()
 
     def refund_tool(base_order_id: str) -> dict[str, Any]:
+        nonlocal tool_duration_ms
+        t_tool0 = time.monotonic()
         order = get_order(base_order_id)
         unique_order_id = scoped_order_id(order.base_order_id, run_id, mode)
         if mode == "faultline":
@@ -135,6 +138,8 @@ async def run_worker_async(
                     backoff_base_s=backoff_base_s,
                     pool=db_pool,
                     http_client=async_http_client,
+                    base_order_id=order.base_order_id,
+                    currency=order.currency,
                 ),
                 loop,
             )
@@ -151,17 +156,21 @@ async def run_worker_async(
                 backoff_base_s=backoff_base_s,
                 http_client=http_client,
             )
+        tool_duration_ms += int((time.monotonic() - t_tool0) * 1000)
         result["unique_order_id"] = unique_order_id
         tool_calls.append(result)
         return result
 
     # Run synchronous LLM call in a thread so the event loop stays free for DB/HTTP coroutines.
+    t_llm0 = time.monotonic()
     reply: AgentReply = await asyncio.to_thread(
         llm.run_refund_agent,
         customer_message,
         orders,
         refund_tool,
     )
+    total_llm_thread_ms = int((time.monotonic() - t_llm0) * 1000)
+    gemini_calls_ms = list(getattr(llm, "last_call_timings_ms", []))
 
     if mode == "faultline":
         state = tool_calls[-1]["state"] if tool_calls else "INTENT_RECORDED"
@@ -186,6 +195,11 @@ async def run_worker_async(
         "mode": mode,
         "reply": reply.model_dump(),
         "tool_calls": tool_calls,
+        "timings": {
+            "gemini_calls_ms": gemini_calls_ms,
+            "tool_ms": tool_duration_ms,
+            "agent_total_ms": total_llm_thread_ms,
+        },
     }
 
 
@@ -244,6 +258,8 @@ async def _stdio_server_loop(llm_backend: str) -> None:
                         backoff_base_s=float(req.get("backoff_base_s", 0.2)),
                         pool=db_pool,
                         http_client=async_http,
+                        base_order_id=req.get("base_order_id"),
+                        currency=req.get("currency"),
                     )
                 else:
                     out = await run_worker_async(

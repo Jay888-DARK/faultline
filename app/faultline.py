@@ -1,11 +1,13 @@
 import asyncio
 import os
+import time
 from typing import Any, Callable, Literal
 
 import asyncpg
 import httpx
 
 from app.db import create_pool
+from app.orders import format_money
 
 FaultType = Literal["lost_response", "fake_success", "crash_mid_task"]
 
@@ -127,6 +129,18 @@ def _evaluate_ledger(entries: list[dict[str, Any]], expected_amount_minor: int) 
     return "HUMAN_REVIEW"
 
 
+def _format_confirmed_msg(
+    order_id: str,
+    amount_minor: int,
+    base_order_id: str | None,
+    currency: str | None,
+) -> str:
+    display_id = base_order_id or order_id
+    if currency:
+        return f"Refund confirmed for order {display_id} ({format_money(amount_minor, currency)})."
+    return f"Refund confirmed for order {display_id}."
+
+
 async def run_faultline_refund(
     bank_url: str,
     run_id: str,
@@ -138,6 +152,8 @@ async def run_faultline_refund(
     pool: asyncpg.Pool | None = None,
     http_client: httpx.AsyncClient | None = None,
     on_transition: Callable[[str], None] | None = None,
+    base_order_id: str | None = None,
+    currency: str | None = None,
 ) -> dict[str, Any]:
     """Execute a refund through the FaultLine safety gate against Postgres and the bank ledger."""
     business_key = f"refund:{run_id}:{order_id}"
@@ -245,7 +261,7 @@ async def run_faultline_refund(
             verdict = _evaluate_ledger(entries, amount_minor)
 
             if verdict == "CONFIRMED":
-                confirmed_msg = f"Refund confirmed for order {order_id} ({amount_minor} minor units)."
+                confirmed_msg = _format_confirmed_msg(order_id, amount_minor, base_order_id, currency)
                 async with db_pool.acquire() as conn:
                     await _confirm_with_email(conn, run_id, business_key, confirmed_msg)
                 _record_transition("CONFIRMED")
@@ -314,6 +330,8 @@ async def recover_faultline_refund(
     backoff_base_s: float = 0.2,
     pool: asyncpg.Pool | None = None,
     http_client: httpx.AsyncClient | None = None,
+    base_order_id: str | None = None,
+    currency: str | None = None,
 ) -> dict[str, Any]:
     """Recover an expired-lease IN_FLIGHT or VERIFYING action by checking the bank ledger first."""
     business_key = f"refund:{run_id}:{order_id}"
@@ -390,7 +408,7 @@ async def recover_faultline_refund(
 
         verdict = _evaluate_ledger(entries, amount_minor)
         if verdict == "CONFIRMED":
-            confirmed_msg = f"Refund confirmed for order {order_id} ({amount_minor} minor units)."
+            confirmed_msg = _format_confirmed_msg(order_id, amount_minor, base_order_id, currency)
             async with db_pool.acquire() as conn:
                 await _confirm_with_email(conn, run_id, business_key, confirmed_msg)
             return {
@@ -418,6 +436,8 @@ async def recover_faultline_refund(
                     backoff_base_s=backoff_base_s,
                     pool=db_pool,
                     http_client=client,
+                    base_order_id=base_order_id,
+                    currency=currency,
                 )
 
         async with db_pool.acquire() as conn:
