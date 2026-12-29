@@ -295,6 +295,36 @@
       word-break: break-word;
     }
 
+    .bench-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .bench-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--bg);
+    }
+
+    .bench-table th,
+    .bench-table td {
+      border: 1px solid var(--border);
+      padding: 7px 9px;
+      text-align: left;
+    }
+
+    .bench-table th {
+      background: var(--panel-alt);
+      color: var(--muted);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
     footer {
       border-top: 1px solid var(--border);
       padding-top: 14px;
@@ -426,6 +456,72 @@
     <section class="log-panel">
       <h2 class="log-title">SSE Event Timeline</h2>
       <div class="log-stream" id="logStream">No events yet.</div>
+    </section>
+
+    <section class="bench-grid">
+      <div class="log-panel">
+        <h2 class="log-title">Benchmark // ScriptedLLM (20x)</h2>
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Fault</th>
+              <th>Mode</th>
+              <th>Runs</th>
+              <th>Errors</th>
+              <th>Matched Ledger</th>
+              <th>Avg Rows</th>
+              <th>Avg Emails</th>
+              <th>Avg Duration</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>none</td><td>naive</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>2365 ms</td></tr>
+            <tr><td>none</td><td>retry_key</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>2316 ms</td></tr>
+            <tr><td>none</td><td>faultline</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>6561 ms</td></tr>
+            <tr><td>lost_response</td><td>naive</td><td>20</td><td>0</td><td>0/20</td><td>2.0</td><td>1.0</td><td>3076 ms</td></tr>
+            <tr><td>lost_response</td><td>retry_key</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>3527 ms</td></tr>
+            <tr><td>lost_response</td><td>faultline</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>6421 ms</td></tr>
+            <tr><td>fake_success</td><td>naive</td><td>20</td><td>0</td><td>0/20</td><td>0.0</td><td>1.0</td><td>1469 ms</td></tr>
+            <tr><td>fake_success</td><td>retry_key</td><td>20</td><td>0</td><td>0/20</td><td>0.0</td><td>1.0</td><td>1468 ms</td></tr>
+            <tr><td>fake_success</td><td>faultline</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>9610 ms</td></tr>
+            <tr><td>crash_mid_task</td><td>naive</td><td>20</td><td>0</td><td>0/20</td><td>2.0</td><td>1.0</td><td>7568 ms</td></tr>
+            <tr><td>crash_mid_task</td><td>retry_key</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>8150 ms</td></tr>
+            <tr><td>crash_mid_task</td><td>faultline</td><td>20</td><td>0</td><td>20/20</td><td>1.0</td><td>1.0</td><td>11263 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="log-panel">
+        <h2 class="log-title">Benchmark // Gemini 3.1 Flash Lite (3x)</h2>
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Fault</th>
+              <th>Mode</th>
+              <th>Runs</th>
+              <th>Errors (60s Timeout)</th>
+              <th>Matched Ledger</th>
+              <th>Avg Rows (OK)</th>
+              <th>Avg Emails (OK)</th>
+              <th>Avg Duration</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>none</td><td>naive</td><td>3</td><td>0</td><td>3/3</td><td>1.0</td><td>1.0</td><td>16505 ms</td></tr>
+            <tr><td>none</td><td>retry_key</td><td>3</td><td>0</td><td>3/3</td><td>1.0</td><td>1.0</td><td>13515 ms</td></tr>
+            <tr><td>none</td><td>faultline</td><td>3</td><td>0</td><td>3/3</td><td>1.0</td><td>1.0</td><td>13109 ms</td></tr>
+            <tr><td>lost_response</td><td>naive</td><td>3</td><td>1</td><td>0/3</td><td>2.0</td><td>1.0</td><td>29525 ms</td></tr>
+            <tr><td>lost_response</td><td>retry_key</td><td>3</td><td>1</td><td>2/3</td><td>1.0</td><td>1.0</td><td>31223 ms</td></tr>
+            <tr><td>lost_response</td><td>faultline</td><td>3</td><td>1</td><td>2/3</td><td>1.0</td><td>1.0</td><td>26754 ms</td></tr>
+            <tr><td>fake_success</td><td>naive</td><td>3</td><td>1</td><td>0/3</td><td>0.0</td><td>1.0</td><td>29343 ms</td></tr>
+            <tr><td>fake_success</td><td>retry_key</td><td>3</td><td>1</td><td>0/3</td><td>0.0</td><td>1.0</td><td>27572 ms</td></tr>
+            <tr><td>fake_success</td><td>faultline</td><td>3</td><td>1</td><td>2/3</td><td>1.0</td><td>1.0</td><td>29625 ms</td></tr>
+            <tr><td>crash_mid_task</td><td>naive</td><td>3</td><td>1</td><td>0/3</td><td>2.0</td><td>1.0</td><td>37880 ms</td></tr>
+            <tr><td>crash_mid_task</td><td>retry_key</td><td>3</td><td>1</td><td>2/3</td><td>1.0</td><td>1.0</td><td>34708 ms</td></tr>
+            <tr><td>crash_mid_task</td><td>faultline</td><td>3</td><td>1</td><td>2/3</td><td>1.0</td><td>1.0</td><td>36339 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <footer>

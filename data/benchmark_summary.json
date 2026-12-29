@@ -1,0 +1,333 @@
+{
+  "expected_gemini_calls": {
+    "iterations_per_fault": 3,
+    "non_crash_faults_calls": 45,
+    "crash_mid_task_calls": 21,
+    "total_expected_calls": 66
+  },
+  "scripted_20x": [
+    {
+      "fault": "none",
+      "mode": "naive",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 2365,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "none",
+      "mode": "retry_key",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 2316,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "none",
+      "mode": "faultline",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 6561,
+      "states": [
+        "CONFIRMED"
+      ]
+    },
+    {
+      "fault": "lost_response",
+      "mode": "naive",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 2.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 3076,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "lost_response",
+      "mode": "retry_key",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 3527,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "lost_response",
+      "mode": "faultline",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 6421,
+      "states": [
+        "CONFIRMED"
+      ]
+    },
+    {
+      "fault": "fake_success",
+      "mode": "naive",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 0.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 1469,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "fake_success",
+      "mode": "retry_key",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 0.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 1468,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "fake_success",
+      "mode": "faultline",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 9610,
+      "states": [
+        "CONFIRMED"
+      ]
+    },
+    {
+      "fault": "crash_mid_task",
+      "mode": "naive",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 2.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 7568,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "crash_mid_task",
+      "mode": "retry_key",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 8150,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "crash_mid_task",
+      "mode": "faultline",
+      "runs": 20,
+      "errors": 0,
+      "matched_ledger": 20,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 11263,
+      "states": [
+        "CONFIRMED"
+      ]
+    }
+  ],
+  "gemini_3x": [
+    {
+      "fault": "none",
+      "mode": "naive",
+      "runs": 3,
+      "errors": 0,
+      "matched_ledger": 3,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 16505,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "none",
+      "mode": "retry_key",
+      "runs": 3,
+      "errors": 0,
+      "matched_ledger": 3,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 13515,
+      "states": [
+        "CLAIMED_REFUNDED"
+      ]
+    },
+    {
+      "fault": "none",
+      "mode": "faultline",
+      "runs": 3,
+      "errors": 0,
+      "matched_ledger": 3,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 13109,
+      "states": [
+        "CONFIRMED"
+      ]
+    },
+    {
+      "fault": "lost_response",
+      "mode": "naive",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 2.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 29525,
+      "states": [
+        "CLAIMED_REFUNDED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "lost_response",
+      "mode": "retry_key",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 2,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 31223,
+      "states": [
+        "CLAIMED_REFUNDED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "lost_response",
+      "mode": "faultline",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 2,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 26754,
+      "states": [
+        "CONFIRMED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "fake_success",
+      "mode": "naive",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 0.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 29343,
+      "states": [
+        "CLAIMED_REFUNDED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "fake_success",
+      "mode": "retry_key",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 0.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 27572,
+      "states": [
+        "CLAIMED_REFUNDED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "fake_success",
+      "mode": "faultline",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 2,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 29625,
+      "states": [
+        "CONFIRMED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "crash_mid_task",
+      "mode": "naive",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 0,
+      "avg_ledger_rows": 2.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 37880,
+      "states": [
+        "CLAIMED_REFUNDED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "crash_mid_task",
+      "mode": "retry_key",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 2,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 34708,
+      "states": [
+        "CLAIMED_REFUNDED",
+        "EXCEPTION"
+      ]
+    },
+    {
+      "fault": "crash_mid_task",
+      "mode": "faultline",
+      "runs": 3,
+      "errors": 1,
+      "matched_ledger": 2,
+      "avg_ledger_rows": 1.0,
+      "avg_emails": 1.0,
+      "avg_duration_ms": 36339,
+      "states": [
+        "CONFIRMED",
+        "EXCEPTION"
+      ]
+    }
+  ]
+}
