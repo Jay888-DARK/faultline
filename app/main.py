@@ -113,6 +113,11 @@ class WarmWorker:
                 raise WorkerCrashedError(exit_code, err_b.decode("utf-8", errors="replace").strip())
             resp = json.loads(raw.decode("utf-8"))
             if not resp.get("ok"):
+                if resp.get("quota_exhausted"):
+                    raise HTTPException(
+                        status_code=429,
+                        detail=f"Provider quota exhausted: {resp.get('error')}",
+                    )
                 raise HTTPException(status_code=502, detail=f"Worker error: {resp.get('error')}")
             return resp["result"], duration_ms
 
@@ -142,7 +147,10 @@ def _check_and_consume_daily_cap(app: FastAPI, llm_calls: int) -> None:
         app.state.daily_llm_date = today
         app.state.daily_llm_count = 0
     if app.state.daily_llm_count + llm_calls > cap:
-        raise HTTPException(status_code=429, detail="Daily LLM call cap reached")
+        raise HTTPException(
+            status_code=429,
+            detail="Daily demo LLM call cap reached. Please try again tomorrow.",
+        )
     app.state.daily_llm_count += llm_calls
 
 

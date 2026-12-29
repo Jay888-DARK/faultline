@@ -166,6 +166,7 @@ async def test_rate_limit_and_daily_cap(run_cleanup):
             # Second call with mode="all" needs 3 (3+3 > 4) -> 429.
             r2 = await client.post("/run", json={"fault": None, "mode": "all", "sample_index": 0})
             assert r2.status_code == 429
+            assert "Daily demo LLM call cap reached" in r2.json()["detail"]
 
             # Single mode="naive" needs 1 (3+1 == 4) -> 200.
             r3 = await client.post("/run", json={"fault": None, "mode": "naive", "sample_index": 0})
@@ -177,6 +178,7 @@ async def test_rate_limit_and_daily_cap(run_cleanup):
             # Next single mode="naive" exceeds 4 -> 429.
             r4 = await client.post("/run", json={"fault": None, "mode": "naive", "sample_index": 0})
             assert r4.status_code == 429
+            assert "Daily demo LLM call cap reached" in r4.json()["detail"]
     finally:
         proc.terminate()
         proc.wait(timeout=5)

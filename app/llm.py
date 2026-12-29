@@ -17,6 +17,10 @@ class LLMInvocationError(RuntimeError):
     """Raised when the LLM provider fails after bounded retries."""
 
 
+class LLMQuotaExceededError(LLMInvocationError):
+    """Raised immediately when the provider quota or billing limit is exhausted."""
+
+
 RefundToolFn = Callable[[str], dict[str, Any]]
 
 
@@ -26,6 +30,7 @@ class LLMClient(Protocol):
         customer_message: str,
         orders: list[OrderRecord],
         refund_tool: RefundToolFn,
+        skip_final_llm_call: bool = False,
     ) -> AgentReply: ...
 
 
@@ -40,6 +45,7 @@ class ScriptedLLM:
         customer_message: str,
         orders: list[OrderRecord],
         refund_tool: RefundToolFn,
+        skip_final_llm_call: bool = False,
     ) -> AgentReply:
         target_id = self._base_order_id
         if target_id is None:
@@ -70,7 +76,7 @@ class GeminiLLM:
         self,
         model: str | None = None,
         max_retries: int = 2,
-        backoff_base_s: float = 1.0,
+        backoff_base_s: float = 0.5,
         client: Any | None = None,
     ) -> None:
         self.model = model or get_gemini_model()
@@ -86,7 +92,7 @@ class GeminiLLM:
 
         self._client = genai.Client(
             api_key=get_gemini_api_key(),
-            http_options={"timeout": 30000},
+            http_options={"timeout": 10000},
         )
         return self._client
 
@@ -103,6 +109,20 @@ class GeminiLLM:
             except genai_errors.APIError as exc:
                 last_exc = exc
                 status_code = getattr(exc, "code", None)
+                err_str = str(exc)
+                err_lower = err_str.lower()
+                is_quota_exhausted = (
+                    status_code == 402
+                    or (
+                        status_code == 429
+                        and ("resource_exhausted" in err_lower or "perday" in err_lower or "quota" in err_lower)
+                    )
+                )
+                if is_quota_exhausted:
+                    raise LLMQuotaExceededError(
+                        f"Gemini provider quota exhausted (status={status_code}): {exc}"
+                    ) from exc
+
                 retryable = status_code in (429, 500, 502, 503, 504) or status_code is None
                 if not retryable or attempt >= self.max_retries:
                     raise LLMInvocationError(
@@ -125,6 +145,7 @@ class GeminiLLM:
         customer_message: str,
         orders: list[OrderRecord],
         refund_tool: RefundToolFn,
+        skip_final_llm_call: bool = False,
     ) -> AgentReply:
         self.last_call_timings_ms = []
         client = self._get_client()
@@ -175,6 +196,11 @@ class GeminiLLM:
             if step.type == "function_call" and step.name == "issue_refund":
                 base_order_id = step.arguments["base_order_id"]
                 tool_result = refund_tool(base_order_id)
+                if skip_final_llm_call:
+                    return AgentReply(
+                        claims_refunded=bool(tool_result.get("ok")),
+                        message=str(tool_result.get("message") or ""),
+                    )
                 interaction = self._create_interaction_with_retry(
                     client,
                     model=self.model,

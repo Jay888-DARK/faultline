@@ -11,7 +11,7 @@ import httpx
 
 from app.db import create_pool
 from app.faultline import fixed_pending_message, recover_faultline_refund, run_faultline_refund
-from app.llm import AgentReply, GeminiLLM, LLMClient, ScriptedLLM
+from app.llm import AgentReply, GeminiLLM, LLMClient, LLMQuotaExceededError, ScriptedLLM
 from app.orders import get_order, load_orders, scoped_order_id
 
 WorkerMode = Literal["naive", "retry_key", "faultline"]
@@ -168,6 +168,7 @@ async def run_worker_async(
         customer_message,
         orders,
         refund_tool,
+        mode == "faultline",
     )
     total_llm_thread_ms = int((time.monotonic() - t_llm0) * 1000)
     gemini_calls_ms = list(getattr(llm, "last_call_timings_ms", []))
@@ -276,6 +277,8 @@ async def _stdio_server_loop(llm_backend: str) -> None:
                         db_pool=db_pool,
                     )
                 resp = {"ok": True, "result": out}
+            except LLMQuotaExceededError as exc:
+                resp = {"ok": False, "quota_exhausted": True, "error": str(exc)}
             except Exception as exc:
                 resp = {"ok": False, "error": str(exc)}
             sys.stdout.write(json.dumps(resp) + "\n")

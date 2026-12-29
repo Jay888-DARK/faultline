@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 
 from app.db import create_pool
-from app.llm import GeminiLLM, LLMInvocationError
+from app.llm import GeminiLLM, LLMInvocationError, LLMQuotaExceededError
 from app.orders import load_orders, scoped_order_id
 
 
@@ -179,3 +179,66 @@ def test_gemini_model_config_and_retry_failure_no_fallback(monkeypatch):
         )
 
     assert fake_client.interactions.calls == 3
+
+
+def test_gemini_quota_exhausted_fails_fast_and_skip_final_call():
+    from types import SimpleNamespace
+    from google.genai import errors as genai_errors
+
+    class QuotaInteractions:
+        def __init__(self, code: int, msg: str):
+            self.calls = 0
+            self.code = code
+            self.msg = msg
+
+        def create(self, **kwargs):
+            self.calls += 1
+            raise genai_errors.APIError(self.code, {"error": {"message": self.msg}})
+
+    for code, msg in (
+        (429, "RESOURCE_EXHAUSTED: PerDay quota exceeded"),
+        (402, "Payment Required"),
+    ):
+        q_interactions = QuotaInteractions(code, msg)
+        client = SimpleNamespace(interactions=q_interactions)
+        llm = GeminiLLM(model="gemini-3.1-flash-lite", max_retries=2, backoff_base_s=0.0, client=client)
+        with pytest.raises(LLMQuotaExceededError):
+            llm.run_refund_agent(
+                customer_message="Refund ORD-1001",
+                orders=load_orders(),
+                refund_tool=lambda order_id: {"ok": True},
+            )
+        # Must fail fast on first attempt without retrying or falling back.
+        assert q_interactions.calls == 1
+
+    # Verify skip_final_llm_call=True makes only 1 LLM call and uses tool result message.
+    class OneCallInteractions:
+        def __init__(self):
+            self.calls = 0
+
+        def create(self, **kwargs):
+            self.calls += 1
+            return SimpleNamespace(
+                id="int_1",
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        name="issue_refund",
+                        id="fc_1",
+                        arguments={"base_order_id": "ORD-1001"},
+                    )
+                ],
+                output_text="",
+            )
+
+    one_call = OneCallInteractions()
+    llm_one = GeminiLLM(model="gemini-3.1-flash-lite", client=SimpleNamespace(interactions=one_call))
+    reply = llm_one.run_refund_agent(
+        customer_message="Refund ORD-1001",
+        orders=load_orders(),
+        refund_tool=lambda order_id: {"ok": True, "message": "Refund confirmed for order ORD-1001 ($49.99)."},
+        skip_final_llm_call=True,
+    )
+    assert one_call.calls == 1
+    assert reply.claims_refunded is True
+    assert reply.message == "Refund confirmed for order ORD-1001 ($49.99)."

@@ -550,7 +550,9 @@
       });
 
       source.addEventListener("error", (e) => {
-        const msg = e.data ? JSON.parse(e.data).detail : "Stream closed or rate limit reached.";
+        const msg = e.data
+          ? JSON.parse(e.data).detail
+          : "Daily demo LLM call cap or rate limit reached (HTTP 429). Please try again later.";
         errBanner.textContent = msg;
         errBanner.style.display = "block";
         meta.textContent = "ERROR";
