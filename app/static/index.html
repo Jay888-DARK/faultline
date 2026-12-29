@@ -338,7 +338,7 @@
   <div class="wrap">
     <header>
       <h1>FAULTLINE // REFUND SAFETY GATE</h1>
-      <p class="subtitle">Verifying AI agent refund claims against the bank ledger</p>
+      <p class="subtitle">AI agents trust HTTP 200 responses, causing duplicate refunds or false confirmations when a bank fails silently.<br />FaultLine records intent in Postgres, verifies the bank ledger after every call, and confirms only when one matching row exists.</p>
     </header>
 
     <section class="controls">
@@ -346,8 +346,8 @@
         <label for="fault">Injected Fault</label>
         <select id="fault">
           <option value="">none</option>
-          <option value="lost_response" selected>lost_response (504 after write)</option>
-          <option value="fake_success">fake_success (200 without write)</option>
+          <option value="lost_response">lost_response (504 after write)</option>
+          <option value="fake_success" selected>fake_success (200 without write)</option>
           <option value="crash_mid_task">crash_mid_task (worker exit after bank call)</option>
         </select>
       </div>
@@ -601,13 +601,13 @@
       }
 
       streamStartMs = performance.now();
-      meta.textContent = "CONNECTING...";
+      meta.textContent = "CONNECTING... Real model calls; this can take up to a minute";
       const source = new EventSource(`/run/stream?${params.toString()}`);
       activeSource = source;
 
       source.addEventListener("started", (e) => {
         const data = JSON.parse(e.data);
-        meta.textContent = `RUN ${data.run_id} // RUNNING`;
+        meta.textContent = `RUN ${data.run_id} // Real model calls; this can take up to a minute`;
         appendLog("started", data);
       });
 
